@@ -1,4 +1,5 @@
 mod bridge;
+mod extra_dicts;
 mod files;
 mod firmware;
 mod http_server;
@@ -52,6 +53,8 @@ pub fn run() {
             let home = resolve_home(app.handle())?;
             fs::create_dir_all(home.join("cache"))?;
             set_client_home(&home);
+            // Re-apply the fork's dictionaries to an already installed workspace.
+            extra_dicts::install(&home.join(".proxmark3"));
             app.manage(AppState::new(home));
             Ok(())
         })

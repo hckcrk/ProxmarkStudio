@@ -699,6 +699,9 @@ fn download_and_install(
     }
     let _ = fs::remove_dir_all(&staging);
 
+    // install_staging replaced the dictionaries folder, so put ours back.
+    let extra = crate::extra_dicts::install(pm3_dir);
+
     let installed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -707,7 +710,7 @@ fn download_and_install(
         commit: release.commit.clone(),
         version: release.client_version.clone(),
         installed_at,
-        file_count,
+        file_count: file_count + extra,
         release_tag: release.tag.clone(),
         asset: release.asset_name.clone(),
     };

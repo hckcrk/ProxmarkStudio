@@ -1,13 +1,14 @@
 name: Build
 
+# Fork policy: no incidental runs. Upstream also builds on every push to main
+# and on every pull request, which on this fork would mean a full desktop matrix
+# plus four Android ABIs each time the upstream mirror is updated. Only a
+# deliberate v* tag or a manual dispatch builds here.
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
-  pull_request:
 
 permissions:
   contents: read
@@ -297,7 +298,25 @@ jobs:
         shell: bash
         run: bash scripts/setup-plugin.sh
 
+      # Fork release key, so Obtainium can update in place. Without the secret
+      # the Gradle config falls back to the debug key and the APK still builds.
+      - name: Set up release keystore
+        env:
+          PM3X_KEYSTORE_BASE64: ${{ secrets.PM3X_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -z "$PM3X_KEYSTORE_BASE64" ]; then
+            echo "::warning::PM3X_KEYSTORE_BASE64 is unset; falling back to the debug key."
+            exit 0
+          fi
+          printf '%s' "$PM3X_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pm3studio.jks"
+          echo "PM3X_KEYSTORE=$RUNNER_TEMP/pm3studio.jks" >> "$GITHUB_ENV"
+
       - name: Build APK
+        env:
+          PM3X_KEYSTORE_PASSWORD: ${{ secrets.PM3X_KEYSTORE_PASSWORD }}
+          PM3X_KEY_PASSWORD: ${{ secrets.PM3X_KEY_PASSWORD }}
+          PM3X_KEY_ALIAS: ${{ secrets.PM3X_KEY_ALIAS }}
         shell: bash
         run: |
           # Maven Central rate-limits the Gradle plugin downloads buildSrc
@@ -406,6 +425,10 @@ jobs:
     # `xcode-27` image (macOS 27 with Xcode 27.1 and the iOS 27.1 SDK); the
     # checks below fail fast if the image or the app's deployment target falls
     # behind.
+    #
+    # `xcode-27` is an upstream-only runner label, so this job is skipped on
+    # forks. The release job no longer waits for it.
+    if: github.repository_owner == 'RfidResearchGroup'
     runs-on: xcode-27
     steps:
       - name: Check out
@@ -562,7 +585,6 @@ jobs:
     needs:
       - desktop
       - android
-      - ios
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -657,7 +679,8 @@ jobs:
   sign-request:
     name: Request signed mobile assets
     needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Upstream only: the HMAC key and the GitHub App live in that repository.
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository_owner == 'RfidResearchGroup'
     uses: ./.github/workflows/sign-request.yml
     with:
       tag: ${{ github.ref_name }}

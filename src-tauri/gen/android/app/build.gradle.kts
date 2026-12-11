@@ -7,6 +7,11 @@ plugins {
     id("rust")
 }
 
+// An env var that CI sets from a secret that does not exist arrives as an
+// empty string, not as null, so `?:` alone would hand Gradle a blank alias or
+// password and fail the signing step. Treat blank as absent.
+fun envOrNull(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+
 val tauriProperties = Properties().apply {
     val propFile = file("tauri.properties")
     if (propFile.exists()) {
@@ -24,7 +29,9 @@ android {
     namespace = "com.rfidresearchgroup.proxmarkstudio"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.rfidresearchgroup.proxmarkstudio"
+        // Fork id, so this build installs alongside an official one. `namespace`
+        // stays upstream: it names the Kotlin package and the JNI symbols.
+        applicationId = "com.rfidresearchgroup.proxmarkstudio.hckcrk"
         minSdk = 26
         // Google Play requires new apps and app updates to target Android 16
         // (API 36) or higher since 2026-08-31; a lower target is rejected on
@@ -33,6 +40,26 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Fork release key. Obtainium can only update an installed app in place
+    // when every build carries the same certificate, and the upstream default
+    // (the auto-generated debug key) differs on every CI runner. Absent env
+    // vars leave this unconfigured so local builds still fall back to debug.
+    val pm3KeystorePath = envOrNull("PM3X_KEYSTORE")
+    val pm3KeystoreConfigured = pm3KeystorePath != null && file(pm3KeystorePath).exists()
+
+    signingConfigs {
+        if (pm3KeystoreConfigured) {
+            create("pm3release") {
+                storeFile = file(pm3KeystorePath)
+                storePassword = envOrNull("PM3X_KEYSTORE_PASSWORD")
+                keyAlias = envOrNull("PM3X_KEY_ALIAS") ?: "pm3studio"
+                // PKCS12 keystores use the store password for the key as well.
+                keyPassword = envOrNull("PM3X_KEY_PASSWORD")
+                    ?: envOrNull("PM3X_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -54,6 +81,7 @@ android {
             // invocation does not build them.
             signingConfig =
                 if (project.hasProperty("pm3UnsignedBundle")) null
+                else if (pm3KeystoreConfigured) signingConfigs.getByName("pm3release")
                 else signingConfigs.getByName("debug")
             optimization {
                enable = true
